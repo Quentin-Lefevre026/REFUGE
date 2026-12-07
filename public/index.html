@@ -1,10 +1,142 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <title>Refuge</title>
-</head>
-<body>
-
-</body>
+<!doctype html>
+<html lang="fr">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>
+            REFUGE — Accueil
+        </title>
+        <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+        <link rel="stylesheet" href="css/style.css">
+        <script defer src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js">
+        </script>
+        <script defer src="js/app.js">
+        </script>
+    </head>
+    <body data-page="public">
+        <header>
+            <a class="brand" href="index.html">
+                REFUGE
+            </a>
+            <nav>
+                <a href="index.html">
+                    Accueil
+                </a>
+                <a href="connexion.html">
+                    Espace agent
+                </a>
+            </nav>
+        </header>
+        <aside class="warning">
+            EXERCICE SAE — Prototype pédagogique. En cas de danger réel, appelez le 112 ou le 18.
+        </aside>
+        <main>
+            <h1>
+                Centres d’accueil
+            </h1>
+            <div class="layout">
+                <section>
+                    <form id="search-form" class="panel">
+                        <label>
+                            Adresse ou commune
+                            <input name="query" placeholder="Ex. Amiens">
+                        </label>
+                        <div class="toolbar">
+                            <button>
+                                Rechercher
+                            </button>
+                            <button type="button" class="secondary" id="use-position">
+                                Ma position
+                            </button>
+                        </div>
+                        <p id="search-status" class="muted" role="status">
+                        </p>
+                    </form>
+                    <div id="centres" class="list">
+                    </div>
+                    <h2>
+                        Messages
+                    </h2>
+                    <div id="messages" class="list">
+                    </div>
+                    <h2>
+                        Incidents en cours
+                    </h2>
+                    <div id="incidents" class="list">
+                    </div>
+                </section>
+                <section>
+                    <div id="map" class="map" aria-label="Carte des centres et incidents">
+                    </div>
+                </section>
+            </div>
+        </main>
+        <dialog id="centre-dialog">
+            <div>
+                <button class="secondary close-dialog" type="button">
+                    Fermer
+                </button>
+                <section id="centre-details">
+                </section>
+            </div>
+        </dialog>
+        <footer>
+            Données communiquées par les agents — prototype pédagogique REFUGE.
+        </footer>
+        <template id="centre-card-template">
+            <article class="item">
+                <h3 data-name>
+                </h3>
+                <p data-address>
+                </p>
+                <p>
+                    <strong data-status>
+                    </strong>
+                    ·
+                    <span data-places>
+                    </span>
+                    <span data-distance>
+                    </span>
+                </p>
+                <p data-services>
+                </p>
+                <small data-updated>
+                </small>
+                <p data-stale class="stale" hidden>
+                    Donnée ancienne : disponibilité à confirmer.
+                </p>
+                <div class="toolbar">
+                    <button type="button" data-details>
+                        Fiche du centre
+                    </button>
+                </div>
+            </article>
+        </template>
+        <template id="message-template">
+            <article class="item">
+                <strong data-type>
+                </strong>
+                <small>
+                    EXERCICE SAE
+                </small>
+                <p data-content>
+                </p>
+                <small data-origin>
+                </small>
+            </article>
+        </template>
+        <template id="incident-template">
+            <article class="item">
+                <h3 data-reference>
+                </h3>
+                <p data-severity>
+                </p>
+                <p data-description>
+                </p>
+                <small>
+                    EXERCICE SAE
+                </small>
+            </article>
+        </template>
+    </body>
 </html>

@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="fr">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>
+            REFUGE — Administration
+        </title>
+        <link rel="stylesheet" href="css/style.css">
+        <script defer src="js/app.js">
+        </script>
+    </head>
+    <body data-page="admin">
+        <header>
+            <a class="brand" href="index.html">
+                REFUGE
+            </a>
+            <nav>
+                <a href="espace-agent.html">
+                    Espace agent
+                </a>
+                <a href="index.html">
+                    Accueil
+                </a>
+                <button type="button" class="secondary" data-logout>
+                    Déconnexion
+                </button>
+            </nav>
+        </header>
+        <aside class="warning">
+            EXERCICE SAE — Prototype pédagogique.
+        </aside>
+        <main>
+            <h1>
+                Administration
+            </h1>
+            <div class="layout">
+                <section>
+                    <h2>
+                        Comptes agents
+                    </h2>
+                    <div id="agents" class="grid">
+                    </div>
+                    <form id="agent-form" class="panel">
+                        <h3>
+                            Créer un compte
+                        </h3>
+                        <label>
+                            Nom
+                            <input name="nom_agent" required>
+                        </label>
+                        <label>
+                            Prénom
+                            <input name="prenom_agent" required>
+                        </label>
+                        <label>
+                            E-mail
+                            <input name="email_agent" type="email" required>
+                        </label>
+                        <label>
+                            Mot de passe initial
+                            <input name="mot_de_passe" type="password" minlength="10" required>
+                        </label>
+                        <label>
+                            Rôle
+                            <select name="role_agent">
+                                <option>
+                                    AGENT
+                                </option>
+                                <option>
+                                    ADMIN
+                                </option>
+                            </select>
+                        </label>
+                        <p data-error class="error" role="status">
+                        </p>
+                        <button>
+                            Créer le compte
+                        </button>
+                    </form>
+                </section>
+                <section>
+                    <h2>
+                        Paramètres généraux
+                    </h2>
+                    <div id="settings" class="grid">
+                    </div>
+                    <form id="settings-form" class="panel">
+                        <label>
+                            Clé
+                            <input name="cle_parametre" required>
+                        </label>
+                        <label>
+                            Valeur
+                            <input name="valeur_parametre" required>
+                        </label>
+                        <label>
+                            Description
+                            <input name="description_parametre">
+                        </label>
+                        <p data-error class="error" role="status">
+                        </p>
+                        <button>
+                            Enregistrer
+                        </button>
+                    </form>
+                </section>
+            </div>
+        </main>
+        <footer>
+            REFUGE · Équipe 22
+        </footer>
+        <template id="agent-template">
+            <article class="item">
+                <h3 data-name>
+                </h3>
+                <p data-email>
+                </p>
+                <label>
+                    Rôle
+                    <select data-role>
+                        <option>
+                            AGENT
+                        </option>
+                        <option>
+                            ADMIN
+                        </option>
+                    </select>
+                </label>
+                <label>
+                    <input type="checkbox" data-active>
+                    Compte actif
+                </label>
+                <button type="button" data-save>
+                    Enregistrer
+                </button>
+            </article>
+        </template>
+        <template id="setting-template">
+            <article class="item">
+                <h3 data-key>
+                </h3>
+                <p data-value>
+                </p>
+                <small data-description>
+                </small>
+            </article>
+        </template>
+    </body>
+</html>
