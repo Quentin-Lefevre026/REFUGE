@@ -1,24 +1,19 @@
-\# REFUGE
-
-
+# REFUGE
 
 Application web de consultation des centres d'accueil et des zones d'incident.
-
-
-
 Projet SAE R3.1 / R3.4 — Équipe 22.
 
 
+## Technologies prévues
 
-\## Technologies prévues
+- HTML5
+- CSS3
+- JavaScript
+- PHP
+- Leaflet / OpenStreetMap
 
-\- HTML5
+## Lancer l'app
 
-\- CSS3
-
-\- JavaScript
-
-\- PHP
-
-\- Leaflet / OpenStreetMap
-
+```
+ssh -L 127.0.0.1:8000:127.0.0.1:8000 root@82.153.202.197
+```

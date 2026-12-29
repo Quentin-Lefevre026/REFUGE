@@ -10,7 +10,9 @@ async function api(path, options = {}) {
     });
     const body = await response.json().catch(() => null);
     if (!response.ok || body === null) {
-        throw new Error(body?.erreur || 'Le service est momentanément indisponible.');
+        const error = new Error(body?.erreur || 'Le service est momentanément indisponible.');
+        if (response.status === 409 && body?.doublons) error.duplicates = body.doublons;
+        throw error;
     }
     return body;
 }
@@ -81,14 +83,29 @@ async function geocode(query) {
     };
 }
 
+const incidentLabels = {
+    FEU_FORET: 'Feu de forêt', FEU_URBAIN: 'Feu urbain', FEU_INDUSTRIEL: 'Feu industriel', AUTRE: 'Autre',
+    FAIBLE: 'Faible', MODERE: 'Modéré', ELEVE: 'Élevé', CRITIQUE: 'Critique',
+    EN_COURS: 'En cours', MAITRISE: 'Maîtrisé', TERMINE: 'Terminé'
+};
+
+function incidentSummary(incident) {
+    return [incident.type_incident, incident.niveau_incident, incident.etat_incident]
+        .map(value => incidentLabels[value] || value).join(' · ');
+}
+
 async function initPublic() {
-    const [centers, incidentData, messages] = await Promise.all([
+    const [centers, initialIncidents, messages] = await Promise.all([
         api('centres.php'),
         api('incidents.php').catch(() => null),
         api('messages.php').catch(() => null)
     ]);
     const map = window.L ? L.map('map').setView([49.894, 2.295], 7) : null;
     const layers = map ? L.layerGroup().addTo(map) : null;
+    const incidentLayers = map ? L.layerGroup().addTo(map) : null;
+    let incidentData = initialIncidents;
+    let currentOrigin = null;
+    let currentSector = null;
 
     if (map) {
         L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -100,6 +117,8 @@ async function initPublic() {
     }
 
     function renderResults(origin = null, sector = null) {
+        currentOrigin = origin;
+        currentSector = sector;
         const results = byId('centres');
         let availableCenters = centers.filter(center => center.etat_centre === 'OUVERT' && Number(center.places_disponibles) > 0);
         if (origin) {
@@ -131,15 +150,9 @@ async function initPublic() {
                 L.circleMarker([center.latitude_centre, center.longitude_centre], { radius: 8, color: '#ffffff', weight: 2, fillOpacity: 1, fillColor: color })
                     .addTo(layers).bindTooltip(label).on('click', () => showCenterDetails(center));
             });
-            incidentData?.zones.forEach(zone => {
-                const label = document.createTextNode(zone.libelle_zone || 'Zone d’incident — EXERCICE SAE');
-                L.circle([zone.latitude_zone, zone.longitude_zone], { radius: Number(zone.rayon_metres), color: '#dc2626', fillOpacity: 0.18 })
-                    .addTo(layers).bindTooltip(label);
-            });
             if (origin) L.circleMarker(origin, { radius: 6, color: '#174d93' }).addTo(layers).bindTooltip('Position de recherche');
         }
         renderMessages(origin, sector);
-        renderIncidents();
     }
 
     function showCenterDetails(center) {
@@ -193,17 +206,58 @@ async function initPublic() {
 
     function renderIncidents() {
         const list = byId('incidents');
+        incidentLayers?.clearLayers();
+        list.replaceChildren();
         if (!incidentData) return setText(list, 'Les incidents sont momentanément indisponibles.');
 
-        list.replaceChildren();
-        incidentData.incidents.filter(item => item.etat_incident !== 'TERMINE' && !item.id_incident_original).forEach(incident => {
+        const colors = { FAIBLE: '#b7791f', MODERE: '#d97706', ELEVE: '#dc2626', CRITIQUE: '#991b1b' };
+        for (const incident of incidentData.incidents) {
+            if (incident.etat_incident === 'TERMINE' || incident.id_incident_original) continue;
             const card = template('incident-template');
             setText(card.querySelector('[data-reference]'), incident.reference_incident);
-            setText(card.querySelector('[data-severity]'), `${incident.niveau_incident} · ${incident.etat_incident}`);
+            setText(card.querySelector('[data-severity]'), incidentSummary(incident));
             setText(card.querySelector('[data-description]'), incident.description_incident);
+            const zones = incidentData.zones.filter(zone => Number(zone.id_incident) === Number(incident.id_incident));
+            for (const zone of zones) {
+                const place = zone.libelle_zone || 'Zone du signalement';
+                const info = document.createElement('p');
+                setText(info, `${place} · rayon de ${zone.rayon_metres} m`);
+                card.append(info);
+                if (!map) continue;
+
+                const circle = L.circle([Number(zone.latitude_zone), Number(zone.longitude_zone)], {
+                    radius: Number(zone.rayon_metres), color: colors[incident.niveau_incident], fillOpacity: 0.18
+                }).addTo(incidentLayers);
+                const label = `${incident.reference_incident} · ${place} · ${incidentSummary(incident)} · EXERCICE SAE`;
+                circle.bindTooltip(document.createTextNode(label));
+                const locate = document.createElement('button');
+                locate.type = 'button';
+                locate.className = 'secondary';
+                setText(locate, 'Voir sur la carte');
+                locate.addEventListener('click', () => {
+                    map.fitBounds(circle.getBounds(), { padding: [24, 24], maxZoom: 16 });
+                    byId('map').scrollIntoView({ block: 'center' });
+                });
+                card.append(locate);
+            }
             list.append(card);
-        });
+        }
         if (!list.childElementCount) list.textContent = 'Aucun incident en cours.';
+    }
+
+    let refreshing = false;
+    async function refreshIncidents() {
+        if (document.hidden || refreshing) return;
+        refreshing = true;
+        try {
+            const next = await api('incidents.php').catch(() => null);
+            if (JSON.stringify(next) === JSON.stringify(incidentData)) return;
+            incidentData = next;
+            renderIncidents();
+            renderMessages(currentOrigin, currentSector);
+        } finally {
+            refreshing = false;
+        }
     }
 
     byId('search-form').addEventListener('submit', async event => {
@@ -234,6 +288,9 @@ async function initPublic() {
 
     document.querySelectorAll('.close-dialog').forEach(button => button.addEventListener('click', () => byId('centre-dialog').close()));
     renderResults();
+    renderIncidents();
+    window.setInterval(refreshIncidents, 30000);
+    document.addEventListener('visibilitychange', refreshIncidents);
 }
 
 async function initAgent() {
@@ -256,7 +313,21 @@ async function initAgent() {
     });
     form.addEventListener('submit', saveCenter);
     submitButton.disabled = false;
-    byId('incident-form').addEventListener('submit', saveIncident);
+    const incidentForm = byId('incident-form');
+    incidentForm.addEventListener('reset', () => {
+        incidentForm.elements.id_incident.value = '';
+        incidentForm.elements.id_zone.value = '';
+        setText(incidentForm.querySelector('h3'), 'Déclarer un incident');
+        setError(incidentForm, '');
+        clearDuplicateChoice();
+    });
+    incidentForm.addEventListener('input', event => {
+        if (event.target !== byId('duplicate-choice') && !byId('duplicate-panel').hidden) {
+            clearDuplicateChoice();
+            setError(incidentForm, '');
+        }
+    });
+    incidentForm.addEventListener('submit', saveIncident);
     byId('message-form').addEventListener('submit', saveMessage);
 
     await Promise.all([
@@ -289,9 +360,7 @@ function fillForm(form, record) {
     Object.entries(record).forEach(([key, value]) => {
         if (!form.elements[key]) return;
         if (key === 'date_debut_incident') {
-            const date = new Date(String(value).replace(' ', 'T'));
-            date.setMinutes(date.getMinutes() - date.getTimezoneOffset());
-            form.elements[key].value = date.toISOString().slice(0, 16);
+            form.elements[key].value = String(value).replace(' ', 'T');
             return;
         }
         if (form.elements[key].type === 'checkbox') form.elements[key].checked = Boolean(Number(value));
@@ -330,52 +399,92 @@ async function saveCenter(event) {
     }
 }
 
-let incidentsCache = { incidents: [], zones: [] };
+function clearDuplicateChoice() {
+    const choice = byId('duplicate-choice');
+    choice.replaceChildren();
+    choice.disabled = true;
+    byId('duplicate-panel').hidden = true;
+}
+
+function showDuplicateChoice(duplicates) {
+    const choice = byId('duplicate-choice');
+    choice.replaceChildren(new Option('Choisir une réponse', ''));
+    for (const match of duplicates) {
+        const label = [match.reference_incident, match.libelle_zone, formatDate(match.date_debut_incident)]
+            .filter(Boolean).join(' · ');
+        choice.add(new Option(`Rattacher à ${label}`, match.id_incident));
+    }
+    choice.add(new Option('Déclarer un incident distinct', 'distinct'));
+    choice.disabled = false;
+    byId('duplicate-panel').hidden = false;
+    choice.focus();
+}
+
 async function loadIncidents() {
-    incidentsCache = await api('incidents.php');
+    const { incidents, zones } = await api('incidents.php?gestion=1');
     const list = byId('managed-incidents');
+    const form = byId('incident-form');
     list.replaceChildren();
-    incidentsCache.incidents.forEach(incident => {
+    if (!incidents.length) return setText(list, 'Aucun incident déclaré.');
+    for (const incident of incidents) {
         const card = template('managed-incident-template');
+        const original = incidents.find(item => Number(item.id_incident) === Number(incident.id_incident_original));
+        const zone = zones.find(item => Number(item.id_incident) === Number(incident.id_incident));
+        const summary = [incidentSummary(incident), formatDate(incident.date_debut_incident), zone?.libelle_zone];
+        if (original) summary.push(`Doublon de ${original.reference_incident}`);
         setText(card.querySelector('[data-ref]'), incident.reference_incident);
-        const original = incidentsCache.incidents.find(item => Number(item.id_incident) === Number(incident.id_incident_original));
-        const duplicateInfo = original ? ` · Doublon de ${original.reference_incident}` : '';
-        setText(card.querySelector('[data-info]'), `${incident.type_incident} · ${incident.etat_incident}${duplicateInfo}`);
+        setText(card.querySelector('[data-info]'), summary.filter(Boolean).join(' · '));
         card.querySelector('[data-edit]').addEventListener('click', () => {
-            fillForm(byId('incident-form'), incident);
-            const zone = incidentsCache.zones.find(item => Number(item.id_incident) === Number(incident.id_incident));
-            if (zone) fillForm(byId('incident-form'), zone);
+            if (form.querySelector('[type="submit"]').disabled) return;
+            form.reset();
+            fillForm(form, incident);
+            if (zone) fillForm(form, zone);
+            setText(form.querySelector('h3'), `Modifier ${incident.reference_incident}`);
+            form.elements.reference_incident.focus();
         });
         list.append(card);
-    });
+    }
 }
 
 async function saveIncident(event) {
     event.preventDefault();
     const form = event.currentTarget;
-    setError(form, '');
-    const values = Object.fromEntries(new FormData(form));
-    const date = values.date_debut_incident.replace('T', ' ') + ':00';
-    const zone = {
-        id_zone: values.id_zone,
-        libelle_zone: values.libelle_zone,
-        latitude_zone: values.latitude_zone,
-        longitude_zone: values.longitude_zone,
-        rayon_metres: values.rayon_metres
-    };
-    delete values.id_zone;
-    delete values.libelle_zone;
-    delete values.latitude_zone;
-    delete values.longitude_zone;
-    delete values.rayon_metres;
-    values.date_debut_incident = date;
-    values.zone = zone;
+    const submit = form.querySelector('[type="submit"]');
+    const reset = form.querySelector('[type="reset"]');
+    const status = form.querySelector('[data-error]');
+    if (submit.disabled) return;
+
+    const data = Object.fromEntries(new FormData(form));
+    data.zone = {};
+    for (const key of ['id_zone', 'libelle_zone', 'latitude_zone', 'longitude_zone', 'rayon_metres']) {
+        data.zone[key] = data[key];
+        delete data[key];
+    }
+    const choice = byId('duplicate-choice');
+    if (!choice.disabled && choice.value === 'distinct') data.confirmer_distinct = true;
+    else if (!choice.disabled && choice.value) data.id_incident_original = Number(choice.value);
+
+    submit.disabled = reset.disabled = true;
+    status.classList.remove('error');
+    setText(status, 'Enregistrement en cours…');
     try {
-        await api('incidents.php', { method: 'POST', body: JSON.stringify(values) });
+        await api('incidents.php', {
+            method: data.id_incident ? 'PUT' : 'POST',
+            body: JSON.stringify(data)
+        });
         form.reset();
-        await loadIncidents();
+        const message = data.id_incident ? 'Incident modifié.' : 'Incident créé.';
+        setText(status, data.id_incident_original ? 'Signalement rattaché à l’incident existant.' : message);
+        await loadIncidents().catch(() => {
+            setText(status, 'Enregistrement effectué. Recharge la page pour actualiser la liste.');
+        });
     } catch (error) {
-        setError(form, error.message);
+        status.classList.add('error');
+        setText(status, error.message);
+        if (error.duplicates?.length) showDuplicateChoice(error.duplicates);
+        else clearDuplicateChoice();
+    } finally {
+        submit.disabled = reset.disabled = false;
     }
 }
 

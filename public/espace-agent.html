@@ -137,12 +137,12 @@
                     </div>
                     <form id="incident-form" class="panel">
                         <h3>
-                            Créer ou modifier un incident
+                            Déclarer un incident
                         </h3>
                         <input type="hidden" name="id_incident">
                         <label>
                             Référence
-                            <input name="reference_incident" required>
+                            <input name="reference_incident" maxlength="20" required>
                         </label>
                         <label>
                             Type
@@ -168,7 +168,7 @@
                         </label>
                         <label>
                             Début
-                            <input name="date_debut_incident" type="datetime-local" required>
+                            <input name="date_debut_incident" type="datetime-local" step="1" required>
                         </label>
                         <label>
                             Niveau
@@ -208,7 +208,7 @@
                             <input type="hidden" name="id_zone">
                             <label>
                                 Nom
-                                <input name="libelle_zone">
+                                <input name="libelle_zone" maxlength="100">
                             </label>
                             <label>
                                 Latitude
@@ -223,11 +223,13 @@
                                 <input name="rayon_metres" type="number" min="1" required>
                             </label>
                         </fieldset>
-                        <p data-error class="error" role="status">
-                        </p>
-                        <button>
-                            Enregistrer
-                        </button>
+                        <label id="duplicate-panel" hidden>
+                            Ce signalement concerne-t-il un incident déjà déclaré ?
+                            <select id="duplicate-choice" required disabled></select>
+                        </label>
+                        <p data-error class="error" role="status"></p>
+                        <button type="submit">Enregistrer</button>
+                        <button type="reset" class="secondary">Nouveau signalement</button>
                     </form>
                 </div>
             </section>
