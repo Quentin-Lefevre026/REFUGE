@@ -1,4 +1,4 @@
 <?php
 
-$pdo = new PDO('mysql:host=82.153.202.197;dbname=refuge', 'admin', 'admin');
+$pdo = new PDO('mysql:host=127.0.0.1;dbname=refuge', 'admin', 'admin');
 return $pdo;
