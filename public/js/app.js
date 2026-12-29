@@ -3,13 +3,15 @@ const template = id => byId(id).content.firstElementChild.cloneNode(true);
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
 async function api(path, options = {}) {
-    const response = await fetch(`api/${path}`, {
+    const response = await fetch(`../backend/${path}`, {
         credentials: 'same-origin',
         ...options,
         headers: { ...jsonHeaders, ...(options.headers || {}) }
     });
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.erreur || 'La requête a échoué.');
+    const body = await response.json().catch(() => null);
+    if (!response.ok || body === null) {
+        throw new Error(body?.erreur || 'Le service est momentanément indisponible.');
+    }
     return body;
 }
 
@@ -26,7 +28,7 @@ function formatDate(value) {
     return value ? new Date(value.replace(' ', 'T')).toLocaleString('fr-FR') : 'Date inconnue';
 }
 
-function distance(origin, destination) {
+function calculateDistance(origin, destination) {
     const radians = Math.PI / 180;
     const dLat = (destination[0] - origin[0]) * radians;
     const dLon = (destination[1] - origin[1]) * radians;
@@ -35,7 +37,7 @@ function distance(origin, destination) {
     return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-async function session() {
+async function getCurrentAgent() {
     const result = await api('connexion.php');
     return result.connecte ? result.agent : null;
 }
@@ -75,15 +77,15 @@ async function geocode(query) {
     if (!data.features?.length) throw new Error('Adresse ou commune introuvable.');
     return {
         position: data.features[0].geometry.coordinates.slice().reverse(),
-        codeInsee: data.features[0].properties.citycode || null
+        inseeCode: data.features[0].properties.citycode || null
     };
 }
 
 async function initPublic() {
-    const [centres, incidentData, messages] = await Promise.all([
+    const [centers, incidentData, messages] = await Promise.all([
         api('centres.php'),
-        api('incidents.php'),
-        api('messages.php')
+        api('incidents.php').catch(() => null),
+        api('messages.php').catch(() => null)
     ]);
     const map = window.L ? L.map('map').setView([49.894, 2.295], 7) : null;
     const layers = map ? L.layerGroup().addTo(map) : null;
@@ -97,40 +99,42 @@ async function initPublic() {
         byId('map').textContent = 'Carte indisponible.';
     }
 
-    function render(origin = null, sector = null) {
+    function renderResults(origin = null, sector = null) {
         const results = byId('centres');
-        let available = centres.filter(centre => centre.etat_centre === 'OUVERT' && Number(centre.places_disponibles) > 0);
+        let availableCenters = centers.filter(center => center.etat_centre === 'OUVERT' && Number(center.places_disponibles) > 0);
         if (origin) {
-            available = available.filter(centre => distance(origin, [centre.latitude_centre, centre.longitude_centre]) <= 50000);
-            available.sort((a, b) => distance(origin, [a.latitude_centre, a.longitude_centre]) - distance(origin, [b.latitude_centre, b.longitude_centre]));
+            availableCenters = availableCenters.filter(center => calculateDistance(origin, [center.latitude_centre, center.longitude_centre]) <= 50000);
+            availableCenters.sort((a, b) => calculateDistance(origin, [a.latitude_centre, a.longitude_centre]) - calculateDistance(origin, [b.latitude_centre, b.longitude_centre]));
         }
         results.replaceChildren();
-        available.forEach(centre => {
+        availableCenters.forEach(center => {
             const card = template('centre-card-template');
-            setText(card.querySelector('[data-name]'), centre.nom_centre);
-            setText(card.querySelector('[data-address]'), `${centre.adresse_centre}, ${centre.code_postal} ${centre.nom_commune}`);
-            setText(card.querySelector('[data-status]'), centre.etat_centre);
-            setText(card.querySelector('[data-places]'), `${centre.places_disponibles} places disponibles sur ${centre.capacite_max}`);
-            setText(card.querySelector('[data-distance]'), origin ? ` · ${(distance(origin, [centre.latitude_centre, centre.longitude_centre]) / 1000).toFixed(1)} km` : '');
-            const services = [centre.acces_pmr && 'PMR', centre.accueil_animaux && 'Animaux', centre.sanitaires && 'Sanitaires', centre.restauration && 'Restauration'].filter(Boolean).join(' · ');
+            setText(card.querySelector('[data-name]'), center.nom_centre);
+            setText(card.querySelector('[data-address]'), `${center.adresse_centre}, ${center.code_postal} ${center.nom_commune}`);
+            setText(card.querySelector('[data-status]'), center.etat_centre);
+            setText(card.querySelector('[data-places]'), `${center.places_disponibles} places disponibles sur ${center.capacite_max}`);
+            setText(card.querySelector('[data-distance]'), origin ? ` · ${(calculateDistance(origin, [center.latitude_centre, center.longitude_centre]) / 1000).toFixed(1)} km` : '');
+            const services = [center.acces_pmr && 'PMR', center.accueil_animaux && 'Animaux', center.sanitaires && 'Sanitaires', center.restauration && 'Restauration'].filter(Boolean).join(' · ');
             setText(card.querySelector('[data-services]'), services);
-            setText(card.querySelector('[data-updated]'), `Dernière mise à jour : ${formatDate(centre.date_maj_centre)}`);
-            card.querySelector('[data-stale]').hidden = !centre.information_ancienne;
-            card.querySelector('[data-details]').addEventListener('click', () => showCentre(centre));
+            setText(card.querySelector('[data-updated]'), `Dernière mise à jour : ${formatDate(center.date_maj_centre)}`);
+            card.querySelector('[data-stale]').hidden = !center.information_ancienne;
+            card.querySelector('[data-details]').addEventListener('click', () => showCenterDetails(center));
             results.append(card);
         });
-        if (!available.length) results.textContent = 'Aucun centre ouvert avec des places disponibles.';
+        if (!availableCenters.length) results.textContent = 'Aucun centre ouvert avec des places disponibles.';
 
         if (layers) {
             layers.clearLayers();
-            centres.forEach(centre => {
-                const color = { OUVERT: '#16865c', COMPLET: '#d97706', FERME: '#64748b' }[centre.etat_centre];
-                L.circleMarker([centre.latitude_centre, centre.longitude_centre], { radius: 8, color: '#ffffff', weight: 2, fillOpacity: 1, fillColor: color })
-                    .addTo(layers).bindTooltip(`${centre.nom_centre} — ${centre.etat_centre}`).on('click', () => showCentre(centre));
+            centers.forEach(center => {
+                const color = { OUVERT: '#16865c', COMPLET: '#d97706', FERME: '#64748b' }[center.etat_centre];
+                const label = document.createTextNode(`${center.nom_centre} — ${center.etat_centre}`);
+                L.circleMarker([center.latitude_centre, center.longitude_centre], { radius: 8, color: '#ffffff', weight: 2, fillOpacity: 1, fillColor: color })
+                    .addTo(layers).bindTooltip(label).on('click', () => showCenterDetails(center));
             });
-            incidentData.zones.forEach(zone => {
+            incidentData?.zones.forEach(zone => {
+                const label = document.createTextNode(zone.libelle_zone || 'Zone d’incident — EXERCICE SAE');
                 L.circle([zone.latitude_zone, zone.longitude_zone], { radius: Number(zone.rayon_metres), color: '#dc2626', fillOpacity: 0.18 })
-                    .addTo(layers).bindTooltip(zone.libelle_zone || 'Zone d’incident — EXERCICE SAE');
+                    .addTo(layers).bindTooltip(label);
             });
             if (origin) L.circleMarker(origin, { radius: 6, color: '#174d93' }).addTo(layers).bindTooltip('Position de recherche');
         }
@@ -138,21 +142,21 @@ async function initPublic() {
         renderIncidents();
     }
 
-    function showCentre(centre) {
+    function showCenterDetails(center) {
         const details = byId('centre-details');
         details.replaceChildren();
         const title = document.createElement('h2');
-        title.textContent = centre.nom_centre;
+        title.textContent = center.nom_centre;
         details.append(title);
         [
-            ['Adresse', `${centre.adresse_centre}, ${centre.code_postal} ${centre.nom_commune}`],
-            ['État', centre.etat_centre],
-            ['Places disponibles', `${centre.places_disponibles} / ${centre.capacite_max}`],
-            ['Accès PMR', Number(centre.acces_pmr) ? 'Oui' : 'Non'],
-            ['Accueil des animaux', Number(centre.accueil_animaux) ? 'Oui' : 'Non'],
-            ['Sanitaires', Number(centre.sanitaires) ? 'Oui' : 'Non'],
-            ['Restauration', Number(centre.restauration) ? 'Oui' : 'Non'],
-            ['Mise à jour', formatDate(centre.date_maj_centre)]
+            ['Adresse', `${center.adresse_centre}, ${center.code_postal} ${center.nom_commune}`],
+            ['État', center.etat_centre],
+            ['Places disponibles', `${center.places_disponibles} / ${center.capacite_max}`],
+            ['Accès PMR', Number(center.acces_pmr) ? 'Oui' : 'Non'],
+            ['Accueil des animaux', Number(center.accueil_animaux) ? 'Oui' : 'Non'],
+            ['Sanitaires', Number(center.sanitaires) ? 'Oui' : 'Non'],
+            ['Restauration', Number(center.restauration) ? 'Oui' : 'Non'],
+            ['Mise à jour', formatDate(center.date_maj_centre)]
         ].forEach(([label, value]) => {
             const paragraph = document.createElement('p');
             const strong = document.createElement('strong');
@@ -165,15 +169,17 @@ async function initPublic() {
 
     function renderMessages(origin, sector) {
         const list = byId('messages');
+        if (!messages) return setText(list, 'Les messages sont momentanément indisponibles.');
+
         list.replaceChildren();
         const relevant = messages.filter(message => {
             if (!sector) return true;
             if (message.code_insee && sector && message.code_insee === sector) return true;
-            const targetZones = incidentData.zones.filter(zone =>
+            const targetZones = (incidentData?.zones ?? []).filter(zone =>
                 Number(zone.id_zone) === Number(message.id_zone)
                 || Number(zone.id_incident) === Number(message.id_incident)
             );
-            return Boolean(origin && targetZones.some(zone => distance(origin, [zone.latitude_zone, zone.longitude_zone]) <= Number(zone.rayon_metres)));
+            return Boolean(origin && targetZones.some(zone => calculateDistance(origin, [zone.latitude_zone, zone.longitude_zone]) <= Number(zone.rayon_metres)));
         });
         relevant.forEach(message => {
             const card = template('message-template');
@@ -187,6 +193,8 @@ async function initPublic() {
 
     function renderIncidents() {
         const list = byId('incidents');
+        if (!incidentData) return setText(list, 'Les incidents sont momentanément indisponibles.');
+
         list.replaceChildren();
         incidentData.incidents.filter(item => item.etat_incident !== 'TERMINE' && !item.id_incident_original).forEach(incident => {
             const card = template('incident-template');
@@ -201,11 +209,11 @@ async function initPublic() {
     byId('search-form').addEventListener('submit', async event => {
         event.preventDefault();
         const query = new FormData(event.currentTarget).get('query').trim();
-        if (!query) return render();
+        if (!query) return renderResults();
         try {
             const result = await geocode(query);
             map?.setView(result.position, 12);
-            render(result.position, result.codeInsee);
+            renderResults(result.position, result.inseeCode);
             byId('search-status').textContent = 'Centres disponibles à proximité, triés par distance approximative.';
         } catch (error) {
             byId('search-status').textContent = error.message;
@@ -217,7 +225,7 @@ async function initPublic() {
         navigator.geolocation.getCurrentPosition(position => {
             const origin = [position.coords.latitude, position.coords.longitude];
             map?.setView(origin, 12);
-            render(origin);
+            renderResults(origin);
             byId('search-status').textContent = 'Position utilisée pour cette recherche.';
         }, () => {
             byId('search-status').textContent = 'Position indisponible ou autorisation refusée.';
@@ -225,13 +233,15 @@ async function initPublic() {
     });
 
     document.querySelectorAll('.close-dialog').forEach(button => button.addEventListener('click', () => byId('centre-dialog').close()));
-    render();
-    renderMessages();
-    renderIncidents();
+    renderResults();
 }
 
 async function initAgent() {
-    const agent = await session();
+    const form = byId('centre-form');
+    const submitButton = form.querySelector('button[type="submit"], button:not([type])');
+    submitButton.disabled = true;
+
+    const agent = await getCurrentAgent();
     if (!agent) return location.replace('connexion.html');
     byId('welcome').textContent = `Connecté : ${agent.prenom_agent} ${agent.nom_agent} (${agent.role_agent})`;
     byId('admin-link').hidden = agent.role_agent !== 'ADMIN';
@@ -240,23 +250,37 @@ async function initAgent() {
         document.querySelectorAll('.tab-panel').forEach(panel => panel.hidden = panel.id !== button.dataset.tab);
     }));
 
-    await Promise.all([loadCentres(), loadIncidents(), loadMessages()]);
-    byId('centre-form').addEventListener('submit', saveCentre);
+    form.addEventListener('reset', () => {
+        form.elements.id_centre.value = '';
+        setError(form, '');
+    });
+    form.addEventListener('submit', saveCenter);
+    submitButton.disabled = false;
     byId('incident-form').addEventListener('submit', saveIncident);
     byId('message-form').addEventListener('submit', saveMessage);
+
+    await Promise.all([
+        loadCenters().catch(error => setText(byId('managed-centres'), error.message)),
+        loadIncidents().catch(error => setText(byId('managed-incidents'), error.message)),
+        loadMessages().catch(error => setText(byId('managed-messages'), error.message))
+    ]);
 }
 
-let centresCache = [];
-async function loadCentres() {
-    centresCache = await api('centres.php');
+async function loadCenters() {
+    const centers = await api('centres.php');
     const list = byId('managed-centres');
     list.replaceChildren();
-    centresCache.forEach(centre => {
+    centers.forEach(center => {
         const card = template('managed-centre-template');
-        setText(card.querySelector('[data-name]'), centre.nom_centre);
-        setText(card.querySelector('[data-state]'), centre.etat_centre);
-        setText(card.querySelector('[data-capacity]'), `${centre.places_disponibles} / ${centre.capacite_max} places`);
-        card.querySelector('[data-edit]').addEventListener('click', () => fillForm(byId('centre-form'), centre));
+        setText(card.querySelector('[data-name]'), center.nom_centre);
+        setText(card.querySelector('[data-state]'), center.etat_centre);
+        setText(card.querySelector('[data-capacity]'), `${center.places_disponibles} / ${center.capacite_max} places`);
+        card.querySelector('[data-edit]').addEventListener('click', () => {
+            const form = byId('centre-form');
+            form.reset();
+            fillForm(form, center);
+            form.elements.nom_centre.focus();
+        });
         list.append(card);
     });
 }
@@ -275,18 +299,34 @@ function fillForm(form, record) {
     });
 }
 
-async function saveCentre(event) {
+async function saveCenter(event) {
     event.preventDefault();
     const form = event.currentTarget;
-    setError(form, '');
+    const submitButton = form.querySelector('button[type="submit"], button:not([type])');
+    const statusMessage = form.querySelector('[data-error]');
+    if (submitButton.disabled) return;
+
     const data = Object.fromEntries(new FormData(form));
     form.querySelectorAll('input[type="checkbox"]').forEach(input => data[input.name] = input.checked);
+    submitButton.disabled = true;
+    statusMessage.classList.remove('error');
+    setText(statusMessage, 'Enregistrement en cours…');
+
     try {
-        await api('centres.php', { method: data.id_centre ? 'PUT' : 'POST', body: JSON.stringify(data) });
+        await api('centres.php', {
+            method: data.id_centre ? 'PUT' : 'POST',
+            body: JSON.stringify(data)
+        });
         form.reset();
-        await loadCentres();
+        setText(statusMessage, data.id_centre ? 'Centre modifié.' : 'Centre ajouté.');
+        await loadCenters().catch(() => {
+            setText(statusMessage, 'Centre enregistré. Actualise la page pour recharger la liste.');
+        });
     } catch (error) {
+        statusMessage.classList.add('error');
         setError(form, error.message);
+    } finally {
+        submitButton.disabled = false;
     }
 }
 
@@ -368,12 +408,12 @@ async function saveMessage(event) {
 }
 
 async function initAdmin() {
-    const agent = await session();
+    const agent = await getCurrentAgent();
     if (!agent) return location.replace('connexion.html');
     if (agent.role_agent !== 'ADMIN') return location.replace('espace-agent.html');
-    await loadAdminData();
     byId('agent-form').addEventListener('submit', saveAgent);
     byId('settings-form').addEventListener('submit', saveSetting);
+    await loadAdminData();
 }
 
 async function loadAdminData() {
@@ -434,8 +474,8 @@ async function saveSetting(event) {
 const page = document.body.dataset.page;
 const initializers = { public: initPublic, login: initLogin, agent: initAgent, admin: initAdmin };
 if (initializers[page]) initializers[page]().catch(error => {
-    const status = document.createElement('p');
-    status.className = 'error';
-    status.textContent = error.message;
-    document.querySelector('main')?.prepend(status);
+    const statusMessage = document.createElement('p');
+    statusMessage.className = 'error';
+    statusMessage.textContent = error.message;
+    document.querySelector('main')?.prepend(statusMessage);
 });
