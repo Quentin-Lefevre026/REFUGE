@@ -49,15 +49,20 @@
                                 Ma position
                             </button>
                         </div>
+                        <small>Avec ton accord, ta position sert à filtrer les centres et les messages dans ce navigateur.</small>
                         <p id="search-status" class="muted" role="status">
                         </p>
                     </form>
+                    <details class="message-feed" open>
+                        <summary>Alertes et informations <span id="message-count" class="tag"></span></summary>
+                        <div class="message-heading">
+                            <small id="message-scope" role="status"></small>
+                            <button type="button" class="secondary" id="all-messages" hidden>Tous les secteurs</button>
+                        </div>
+                        <div id="messages" class="list" aria-live="polite"></div>
+                    </details>
+                    <h2>Centres disponibles</h2>
                     <div id="centres" class="list">
-                    </div>
-                    <h2>
-                        Messages
-                    </h2>
-                    <div id="messages" class="list">
                     </div>
                     <h2>
                         Incidents en cours
@@ -113,16 +118,14 @@
             </article>
         </template>
         <template id="message-template">
-            <article class="item">
-                <strong data-type>
-                </strong>
-                <small>
-                    EXERCICE SAE
-                </small>
-                <p data-content>
-                </p>
-                <small data-origin>
-                </small>
+            <article class="item message-card">
+                <div class="message-heading">
+                    <strong data-type></strong>
+                    <span class="tag">EXERCICE SAE</span>
+                </div>
+                <small data-target></small>
+                <p data-content></p>
+                <small data-origin></small>
             </article>
         </template>
         <template id="incident-template">

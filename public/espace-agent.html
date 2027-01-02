@@ -238,56 +238,56 @@
                     Messages
                 </h2>
                 <div class="layout">
-                    <div id="managed-messages" class="grid">
+                    <div>
+                        <p id="managed-message-status" role="status"></p>
+                        <div id="managed-messages" class="grid"></div>
                     </div>
                     <form id="message-form" class="panel">
-                        <h3>
-                            Publier ou modifier un message
-                        </h3>
+                        <div class="message-heading">
+                            <h3>Publier un message</h3>
+                            <span class="tag">EXERCICE SAE</span>
+                        </div>
                         <input type="hidden" name="id_message">
                         <label>
-                            Type
-                            <select name="type_message">
-                                <option>
-                                    INFORMATION
-                                </option>
-                                <option>
-                                    RECOMMANDATION
-                                </option>
-                                <option>
-                                    ALERTE
-                                </option>
-                                <option>
-                                    CONSIGNE
-                                </option>
+                            Type de message
+                            <select name="type_message" required>
+                                <option value="INFORMATION">Information</option>
+                                <option value="RECOMMANDATION">Recommandation</option>
+                                <option value="ALERTE">Alerte</option>
+                                <option value="CONSIGNE">Consigne officielle</option>
                             </select>
                         </label>
                         <label>
+                            Origine du message
+                            <input name="origine_message" required maxlength="100" placeholder="Ex. Mairie d’Amiens">
+                        </label>
+                        <label>
                             Contenu
-                            <textarea name="contenu_message" required>
-                            </textarea>
+                            <textarea name="contenu_message" required rows="4"></textarea>
                         </label>
-                        <label>
-                            Origine
-                            <input name="origine_message" required>
-                        </label>
-                        <label>
-                            Code INSEE commune (facultatif)
-                            <input name="code_insee" pattern="[0-9]{5}">
-                        </label>
-                        <label>
-                            Zone ciblée (ID, facultatif)
-                            <input name="id_zone" type="number" min="1">
-                        </label>
-                        <label>
-                            Incident ciblé (ID, facultatif)
-                            <input name="id_incident" type="number" min="1">
-                        </label>
-                        <p data-error class="error" role="status">
-                        </p>
-                        <button>
-                            Publier
-                        </button>
+                        <fieldset>
+                            <legend>Secteur de diffusion</legend>
+                            <small>Choisis au moins une cible. Chaque cible ajoutée étend la diffusion.</small>
+                            <label>
+                                Commune
+                                <select name="code_insee"><option value="">Aucune commune</option></select>
+                            </label>
+                            <label>
+                                Zone géographique
+                                <select name="id_zone"><option value="">Aucune zone</option></select>
+                            </label>
+                            <label>
+                                Incident (toutes ses zones)
+                                <select name="id_incident"><option value="">Aucun incident</option></select>
+                            </label>
+                            <small>Un message associé à une zone ou à un incident quitte l’accueil à la clôture de l’incident.</small>
+                        </fieldset>
+                        <p data-error class="error" role="alert"></p>
+                        <p id="message-success" role="status"></p>
+                        <div class="toolbar">
+                            <button type="submit" disabled>Publier</button>
+                            <button type="reset" class="secondary">Nouveau message</button>
+                        </div>
                     </form>
                 </div>
             </section>
@@ -320,14 +320,16 @@
             </article>
         </template>
         <template id="managed-message-template">
-            <article class="item">
-                <strong data-type>
-                </strong>
-                <p data-content>
-                </p>
-                <button type="button" data-edit>
-                    Modifier
-                </button>
+            <article class="item message-card">
+                <div class="message-heading">
+                    <strong data-type></strong>
+                    <span class="tag">EXERCICE SAE</span>
+                </div>
+                <small data-target></small>
+                <p data-content></p>
+                <small data-origin></small>
+                <small data-archived hidden>Archivé · hors diffusion</small>
+                <button type="button" class="secondary" data-edit>Modifier</button>
             </article>
         </template>
     </body>

@@ -94,15 +94,82 @@ function incidentSummary(incident) {
         .map(value => incidentLabels[value] || value).join(' · ');
 }
 
+const messageTypes = {
+    INFORMATION: 'Information',
+    RECOMMANDATION: 'Recommandation',
+    ALERTE: 'Alerte',
+    CONSIGNE: 'Consigne officielle'
+};
+
+function messageCard(message, management = false) {
+    const card = template(management ? 'managed-message-template' : 'message-template');
+    const targets = [];
+    if (message.code_insee) targets.push(message.nom_commune || message.code_insee);
+    if (message.id_zone) {
+        const zone = message.libelle_zone || 'Zone n° ' + message.id_zone;
+        const reference = !message.id_incident && message.reference_incident;
+        targets.push(reference ? zone + ' (' + reference + ')' : zone);
+    }
+    if (message.id_incident) targets.push('Incident ' + message.reference_incident);
+    card.dataset.kind = message.type_message;
+    setText(card.querySelector('[data-type]'), messageTypes[message.type_message] || message.type_message);
+    setText(card.querySelector('[data-target]'), targets.join(' · '));
+    setText(card.querySelector('[data-content]'), message.contenu_message);
+    setText(card.querySelector('[data-origin]'), 'Source : ' + message.origine_message + ' · ' + formatDate(message.date_publication));
+    return card;
+}
+
+const communeContours = new Map();
+
+async function communeContour(code) {
+    if (!communeContours.has(code)) {
+        const url = 'https://geo.api.gouv.fr/communes/' + encodeURIComponent(code) + '?format=geojson&geometry=contour';
+        const signal = typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(6000) : undefined;
+        const request = fetch(url, { signal }).then(async response => {
+            if (!response.ok) throw new Error('Commune indisponible.');
+            const data = await response.json();
+            const geometry = data.geometry || data.features?.[0]?.geometry;
+            if (geometry?.type === 'Polygon' && geometry.coordinates?.length) return [geometry.coordinates];
+            if (geometry?.type === 'MultiPolygon' && geometry.coordinates?.length) return geometry.coordinates;
+            throw new Error('Contour communal indisponible.');
+        }).catch(error => {
+            communeContours.delete(code);
+            throw error;
+        });
+        communeContours.set(code, request);
+    }
+    return communeContours.get(code);
+}
+
+function insideRing([latitude, longitude], ring) {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [x1, y1] = ring[i];
+        const [x2, y2] = ring[j];
+        if ((y1 > latitude) !== (y2 > latitude)
+            && longitude < x1 + (x2 - x1) * (latitude - y1) / (y2 - y1)) inside = !inside;
+    }
+    return inside;
+}
+
+async function insideCommune(position, code) {
+    const polygons = await communeContour(code);
+    return polygons.some(([outer, ...holes]) =>
+        insideRing(position, outer) && !holes.some(hole => insideRing(position, hole))
+    );
+}
+
 async function initPublic() {
-    const [centers, initialIncidents, messages] = await Promise.all([
-        api('centres.php'),
+    const [centerData, initialIncidents, initialMessages] = await Promise.all([
+        api('centres.php').catch(() => null),
         api('incidents.php').catch(() => null),
         api('messages.php').catch(() => null)
     ]);
     const map = window.L ? L.map('map').setView([49.894, 2.295], 7) : null;
     const layers = map ? L.layerGroup().addTo(map) : null;
     const incidentLayers = map ? L.layerGroup().addTo(map) : null;
+    const centers = centerData || [];
+    let messages = initialMessages;
     let incidentData = initialIncidents;
     let currentOrigin = null;
     let currentSector = null;
@@ -140,7 +207,8 @@ async function initPublic() {
             card.querySelector('[data-details]').addEventListener('click', () => showCenterDetails(center));
             results.append(card);
         });
-        if (!availableCenters.length) results.textContent = 'Aucun centre ouvert avec des places disponibles.';
+        if (!centerData) results.textContent = 'Les centres sont momentanément indisponibles.';
+        else if (!availableCenters.length) results.textContent = 'Aucun centre ouvert avec des places disponibles.';
 
         if (layers) {
             layers.clearLayers();
@@ -152,7 +220,8 @@ async function initPublic() {
             });
             if (origin) L.circleMarker(origin, { radius: 6, color: '#174d93' }).addTo(layers).bindTooltip('Position de recherche');
         }
-        renderMessages(origin, sector);
+        allSectors = false;
+        renderMessages();
     }
 
     function showCenterDetails(center) {
@@ -180,28 +249,67 @@ async function initPublic() {
         byId('centre-dialog').showModal();
     }
 
-    function renderMessages(origin, sector) {
+    const toggle = byId('all-messages');
+    let allSectors = false;
+    let messageVersion = 0;
+    let partial = false;
+
+    toggle.addEventListener('click', () => {
+        allSectors = !allSectors;
+        renderMessages();
+    });
+
+    async function renderMessages() {
+        const version = ++messageVersion;
         const list = byId('messages');
+        const status = byId('message-scope');
+        const count = byId('message-count');
+        const origin = currentOrigin;
+        const filtered = Boolean(origin && !allSectors);
+        toggle.hidden = !origin || !messages;
+        setText(toggle, filtered ? 'Tous les secteurs' : 'Mon secteur');
+        setText(count, '');
+        setText(status, '');
         if (!messages) return setText(list, 'Les messages sont momentanément indisponibles.');
 
-        list.replaceChildren();
-        const relevant = messages.filter(message => {
-            if (!sector) return true;
-            if (message.code_insee && sector && message.code_insee === sector) return true;
-            const targetZones = (incidentData?.zones ?? []).filter(zone =>
-                Number(zone.id_zone) === Number(message.id_zone)
-                || Number(zone.id_incident) === Number(message.id_incident)
-            );
-            return Boolean(origin && targetZones.some(zone => calculateDistance(origin, [zone.latitude_zone, zone.longitude_zone]) <= Number(zone.rayon_metres)));
-        });
-        relevant.forEach(message => {
-            const card = template('message-template');
-            setText(card.querySelector('[data-type]'), message.type_message);
-            setText(card.querySelector('[data-content]'), message.contenu_message);
-            setText(card.querySelector('[data-origin]'), `${message.origine_message} · ${formatDate(message.date_publication)}`);
-            list.append(card);
-        });
-        if (!relevant.length) list.textContent = 'Aucun message publié pour ce secteur.';
+        const communes = new Set();
+        let incomplete = false;
+        if (filtered && currentSector) {
+            communes.add(String(currentSector));
+        } else if (filtered) {
+            const codes = new Set(messages.map(message => message.code_insee).filter(Boolean));
+            if (codes.size) {
+                list.replaceChildren();
+                setText(status, 'Recherche des messages de ta commune…');
+                await Promise.all([...codes].map(async code => {
+                    try {
+                        if (await insideCommune(origin, code)) communes.add(String(code));
+                    } catch {
+                        incomplete = true;
+                    }
+                }));
+                if (version !== messageVersion) return;
+            }
+        }
+
+        const zones = (incidentData?.zones || []).filter(zone => filtered &&
+            calculateDistance(origin, [zone.latitude_zone, zone.longitude_zone]) <= Number(zone.rayon_metres)
+        );
+        const relevant = messages.filter(message => !filtered
+            || (message.code_insee && communes.has(String(message.code_insee)))
+            || zones.some(zone =>
+                (message.id_zone && Number(zone.id_zone) === Number(message.id_zone))
+                || (message.id_incident && Number(zone.id_incident) === Number(message.id_incident))
+            )
+        );
+        partial = incomplete || (filtered && !incidentData && messages.some(m => m.id_zone || m.id_incident));
+        setText(status, partial ? 'Filtrage partiel. Recherche une commune ou consulte tous les secteurs.'
+            : filtered ? 'Mon secteur' : 'Tous les secteurs');
+        setText(count, partial ? '' : relevant.length);
+        list.replaceChildren(...relevant.map(message => messageCard(message)));
+        if (!relevant.length && !partial) {
+            setText(list, filtered ? 'Aucun message publié pour ce secteur.' : 'Aucun message publié.');
+        }
     }
 
     function renderIncidents() {
@@ -246,42 +354,60 @@ async function initPublic() {
     }
 
     let refreshing = false;
-    async function refreshIncidents() {
+    async function refreshPublic() {
         if (document.hidden || refreshing) return;
         refreshing = true;
         try {
-            const next = await api('incidents.php').catch(() => null);
-            if (JSON.stringify(next) === JSON.stringify(incidentData)) return;
-            incidentData = next;
-            renderIncidents();
-            renderMessages(currentOrigin, currentSector);
+            const [nextIncidents, nextMessages] = await Promise.all([
+                api('incidents.php').catch(() => null),
+                api('messages.php').catch(() => null)
+            ]);
+            const incidentsChanged = JSON.stringify(nextIncidents) !== JSON.stringify(incidentData);
+            const messagesChanged = JSON.stringify(nextMessages) !== JSON.stringify(messages);
+            if (incidentsChanged) {
+                incidentData = nextIncidents;
+                renderIncidents();
+            }
+            if (incidentsChanged || messagesChanged || partial) {
+                messages = nextMessages;
+                await renderMessages();
+            }
         } finally {
             refreshing = false;
         }
     }
 
+    let searchVersion = 0;
     byId('search-form').addEventListener('submit', async event => {
         event.preventDefault();
+        const version = ++searchVersion;
         const query = new FormData(event.currentTarget).get('query').trim();
-        if (!query) return renderResults();
+        if (!query) {
+            setText(byId('search-status'), '');
+            return renderResults();
+        }
         try {
             const result = await geocode(query);
+            if (version !== searchVersion) return;
             map?.setView(result.position, 12);
             renderResults(result.position, result.inseeCode);
             byId('search-status').textContent = 'Centres disponibles à proximité, triés par distance approximative.';
         } catch (error) {
-            byId('search-status').textContent = error.message;
+            if (version === searchVersion) byId('search-status').textContent = error.message;
         }
     });
 
     byId('use-position').addEventListener('click', () => {
-        if (!navigator.geolocation) return;
+        const version = ++searchVersion;
+        if (!navigator.geolocation) return setText(byId('search-status'), 'Position indisponible sur cet appareil.');
         navigator.geolocation.getCurrentPosition(position => {
+            if (version !== searchVersion) return;
             const origin = [position.coords.latitude, position.coords.longitude];
             map?.setView(origin, 12);
             renderResults(origin);
             byId('search-status').textContent = 'Position utilisée pour cette recherche.';
         }, () => {
+            if (version !== searchVersion) return;
             byId('search-status').textContent = 'Position indisponible ou autorisation refusée.';
         });
     });
@@ -289,8 +415,8 @@ async function initPublic() {
     document.querySelectorAll('.close-dialog').forEach(button => button.addEventListener('click', () => byId('centre-dialog').close()));
     renderResults();
     renderIncidents();
-    window.setInterval(refreshIncidents, 30000);
-    document.addEventListener('visibilitychange', refreshIncidents);
+    window.setInterval(refreshPublic, 30000);
+    document.addEventListener('visibilitychange', refreshPublic);
 }
 
 async function initAgent() {
@@ -328,12 +454,11 @@ async function initAgent() {
         }
     });
     incidentForm.addEventListener('submit', saveIncident);
-    byId('message-form').addEventListener('submit', saveMessage);
+    initMessageManager();
 
     await Promise.all([
         loadCenters().catch(error => setText(byId('managed-centres'), error.message)),
-        loadIncidents().catch(error => setText(byId('managed-incidents'), error.message)),
-        loadMessages().catch(error => setText(byId('managed-messages'), error.message))
+        loadIncidents().catch(error => setText(byId('managed-incidents'), error.message))
     ]);
 }
 
@@ -488,32 +613,116 @@ async function saveIncident(event) {
     }
 }
 
-let messagesCache = [];
-async function loadMessages() {
-    messagesCache = await api('messages.php');
-    const list = byId('managed-messages');
-    list.replaceChildren();
-    messagesCache.forEach(message => {
-        const card = template('managed-message-template');
-        setText(card.querySelector('[data-type]'), message.type_message);
-        setText(card.querySelector('[data-content]'), message.contenu_message);
-        card.querySelector('[data-edit]').addEventListener('click', () => fillForm(byId('message-form'), message));
-        list.append(card);
-    });
+function setMessageOptions(select, placeholder, options) {
+    const value = select.value;
+    select.replaceChildren(new Option(placeholder, ''));
+    for (const [id, label] of options) select.add(new Option(label, id));
+    if (value && !options.has(value)) select.add(new Option('Cible indisponible · à remplacer', value));
+    select.value = value;
 }
 
-async function saveMessage(event) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    setError(form, '');
-    const values = Object.fromEntries(new FormData(form));
-    try {
-        await api('messages.php', { method: 'POST', body: JSON.stringify(values) });
+function initMessageManager() {
+    const form = byId('message-form');
+    const fields = form.elements;
+    const submit = form.querySelector('button[type="submit"]');
+    const list = byId('managed-messages');
+    const status = byId('managed-message-status');
+    const success = byId('message-success');
+    let loading = false;
+    let saving = false;
+    let targets = [];
+
+    function edit(message) {
+        if (saving || loading) return;
         form.reset();
-        await loadMessages();
-    } catch (error) {
-        setError(form, error.message);
+        fillForm(form, message);
+        setText(form.querySelector('h3'), 'Modifier le message');
+        setText(submit, 'Enregistrer les modifications');
+        fields.type_message.focus();
     }
+
+    async function loadMessages() {
+        if (loading) return;
+        loading = true;
+        submit.disabled = true;
+        setText(status, '');
+        try {
+            const data = await api('messages.php?gestion=1');
+            targets = data.cibles;
+            const communes = new Map(data.communes.map(c => [String(c.code_insee), c.nom_commune + ' (' + c.code_postal + ')']));
+            const zones = new Map();
+            const incidents = new Map();
+            for (const target of targets) {
+                incidents.set(String(target.id_incident), target.reference_incident);
+                if (target.id_zone) {
+                    const name = target.libelle_zone || 'Zone n° ' + target.id_zone;
+                    zones.set(String(target.id_zone), name + ' · ' + target.reference_incident);
+                }
+            }
+            setMessageOptions(fields.code_insee, 'Aucune commune', communes);
+            setMessageOptions(fields.id_zone, 'Aucune zone', zones);
+            setMessageOptions(fields.id_incident, 'Aucun incident', incidents);
+
+            list.replaceChildren();
+            for (const message of data.messages) {
+                const card = messageCard(message, true);
+                const button = card.querySelector('[data-edit]');
+                button.hidden = !message.visible;
+                card.querySelector('[data-archived]').hidden = message.visible;
+                button.addEventListener('click', () => edit(message));
+                list.append(card);
+            }
+            if (!data.messages.length) setText(list, 'Aucun message publié.');
+            submit.disabled = false;
+        } catch (error) {
+            list.replaceChildren();
+            setText(status, error.message + ' Rouvre l’onglet Messages pour réessayer.');
+        } finally {
+            loading = false;
+        }
+    }
+
+    form.addEventListener('reset', () => {
+        fields.id_message.value = '';
+        setText(form.querySelector('h3'), 'Publier un message');
+        setText(submit, 'Publier');
+        setText(success, '');
+        setError(form, '');
+    });
+    form.addEventListener('input', () => setText(success, ''));
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (saving || submit.disabled) return;
+        const values = Object.fromEntries(new FormData(form));
+        setError(form, '');
+        setText(success, '');
+        if (!values.code_insee && !values.id_zone && !values.id_incident) {
+            return setError(form, 'Choisis au moins une commune, une zone ou un incident.');
+        }
+        if (values.id_zone && values.id_incident && !targets.some(target =>
+            String(target.id_zone) === values.id_zone && String(target.id_incident) === values.id_incident
+        )) {
+            return setError(form, 'La zone ne fait pas partie de cet incident.');
+        }
+        saving = true;
+        submit.disabled = true;
+        form.inert = true;
+        try {
+            await api('messages.php', { method: values.id_message ? 'PUT' : 'POST', body: JSON.stringify(values) });
+            form.reset();
+            setText(success, values.id_message ? 'Message modifié.' : 'Message publié.');
+            await loadMessages();
+        } catch (error) {
+            setError(form, error.message);
+            submit.disabled = false;
+        } finally {
+            form.inert = false;
+            saving = false;
+        }
+    });
+    document.querySelector('[data-tab="messages-section"]').addEventListener('click', () => {
+        if (!saving) loadMessages();
+    });
 }
 
 async function initAdmin() {
